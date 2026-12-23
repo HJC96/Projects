@@ -5,7 +5,7 @@
 #include "mbed.h" 
 #include "dma_adc.h" 
 #include "WS2812.h"
-#include "fourierTransform.h"  
+#include "fft.h"
 
 /* UART */ 
 #define UART_bufferSIZE 24
@@ -224,38 +224,26 @@ void flip(void){
 
 /* FFT */ 
 void test_fft(int q, float* fft_input){  
-    
+
+    // 스택을 아끼려고 정적 버퍼를 쓴다 (1024 * 8 byte)
+    static std::complex<float> spectrum[FFT_MAX_SIZE];
+
     pc.printf("-------------------------------------------------------\r\n");
-    vecRef input = vecAlloc(q);
-    vecRef max_temp = vecAlloc(1);
-    for (int i = 0; i < q; i++)
-    { 
-        input->arr[i] = ComplexMake(fft_input[i], 0);
+    if (q < 2 || q > FFT_MAX_SIZE) return;
+    for (int i = 0; i < q; i++) spectrum[i] = fft_input[i];
+    if (!fft(spectrum, q)) return;
+
+    for (int i = 0; i < q; i++) pc.printf("%.2f\r\n", std::abs(spectrum[i]));
+
+    // DC(0번)를 뺀 앞쪽 절반에서 가장 큰 성분을 찾는다
+    int peak = 1;
+    for (int i = 2; i < q / 2; i++) {
+        if (std::abs(spectrum[i]) > std::abs(spectrum[peak])) peak = i;
     }
-    vecRef output1 = NULL;
-    fft(input, &output1);
-    
-    for(int i=0; i<(output1->length); i++){
-        pc.printf("%.2f\r\n",cAbsolute(output1->arr[i]));
-    }
-    max_temp->arr[0]=output1->arr[1]; 
-    int index=0;  
-    
-    // Find Second Largest Magnitude
-    for(int i=1; i<(output1->length)/2; i++){ 
-        if(cAbsolute(output1->arr[i])>=cAbsolute(max_temp->arr[0])){   
-            max_temp->arr[0]=output1->arr[i]; 
-            index=i;    
-        }
-    } 
-    
-    float div_factor = 1000/(float)q; 
-    float sinusoidal_freq= (index*div_factor);
+
+    // 1us 간격으로 재므로 한 칸은 1000/q KHz
+    float freq = peak * (1000.0f / q);
     pc.printf("----------------------------------------\r\n");
-    pc.printf("DC , %0.2f\r\n", cAbsolute(output1->arr[0]));  
-    pc.printf("%0.2f(KHz) , %0.2f\r\n", sinusoidal_freq ,cAbsolute(output1->arr[index]));   
-    
-    vecRelease(&input); 
-    vecRelease(&max_temp); 
-    vecRelease(&output1); 
+    pc.printf("DC , %0.2f\r\n", std::abs(spectrum[0]));
+    pc.printf("%0.2f(KHz) , %0.2f\r\n", freq, std::abs(spectrum[peak]));
 }
